@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:16.16
+    container_name: volta-postgres
+    env_file: .env
+    ports: ["5433:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      retries: 10
+
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    container_name: volta-minio
+    env_file: .env
+    command: server /data --console-address ":9001"
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [minio-data:/data]
+
+  minio-init:
+    image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z
+    env_file: .env
+    depends_on: [minio]
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD}; do sleep 2; done;
+      mc mb -p local/bronze local/silver local/gold;
+      "
+
+  spark:
+    image: apache/spark:3.5.10-python3
+    container_name: volta-spark
+    env_file: .env
+    environment:
+      S3_ENDPOINT: http://minio:9000
+    command: ["sleep", "infinity"]
+    ports: ["4041:4040"]
+    volumes: ["./spark_jobs:/opt/jobs"]
+    mem_limit: 3g
+
+volumes:
+  pgdata:
+  minio-data:

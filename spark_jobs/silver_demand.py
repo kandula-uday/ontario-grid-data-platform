@@ -1,0 +1,53 @@
+"""bronze demand CSV -> silver Delta table via idempotent MERGE."""
+import argparse, os
+from datetime import datetime
+from pyspark.sql import SparkSession, functions as F
+from delta.tables import DeltaTable
+
+spark = (SparkSession.builder.appName("silver_demand")
+  .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
+  .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
+  .config("spark.hadoop.fs.s3a.endpoint", os.environ["S3_ENDPOINT"])
+  .config("spark.hadoop.fs.s3a.access.key", os.environ["MINIO_ROOT_USER"])
+  .config("spark.hadoop.fs.s3a.secret.key", os.environ["MINIO_ROOT_PASSWORD"])
+  .config("spark.hadoop.fs.s3a.path.style.access", "true")
+  .getOrCreate())
+
+p = argparse.ArgumentParser(); 
+p.add_argument("--run-ts", required=True)
+run_ts = datetime.fromisoformat(p.parse_args().run_ts)
+
+src = f"s3a://bronze/ieso/demand/ingest_date={run_ts:%Y-%m-%d}/hour={run_ts:%H}/"
+target = "s3a://silver/ieso/demand"
+
+raw = spark.read.option("header", True).option("comment", "\\").csv(src)
+
+df = (raw.select(
+        F.to_date("Date").alias("delivery_date"),
+        F.col("Hour").cast("int").alias("delivery_hour"),
+        F.col("Market Demand").cast("int").alias("market_demand_mw"),
+        F.col("Ontario Demand").cast("int").alias("ontario_demand_mw"))
+      # IESO hour 1 = 00:00-01:00, so start = date + (hour - 1)
+      .withColumn("interval_start",
+          F.expr("timestamp(delivery_date) + make_interval(0,0,0,0,delivery_hour-1,0,0)"))
+      .withColumn("ingest_ts", F.lit(run_ts).cast("timestamp"))
+      .withColumn("source_file", F.col("_metadata.file_path")))
+
+bad = df.filter("delivery_hour NOT BETWEEN 1 AND 24 OR ontario_demand_mw IS NULL").count()
+if bad:
+    raise ValueError(f"{bad} bad rows in {src}, failing the run")
+
+if not DeltaTable.isDeltaTable(spark, target):
+    df.write.format("delta").save(target)
+else:
+    (DeltaTable.forPath(spark, target).alias("t")
+       .merge(df.alias("s"),
+              "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
+       .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts")
+       .whenNotMatchedInsertAll()
+       .execute())
+
+out = spark.read.format("delta").load(target)
+print("rows:", out.count())
+out.orderBy(F.desc("interval_start")).show(5, truncate=False)
+DeltaTable.forPath(spark, target).history().select("version", "operation").show()
