@@ -11,6 +11,7 @@ spark = (SparkSession.builder.appName("silver_demand")
   .config("spark.hadoop.fs.s3a.access.key", os.environ["MINIO_ROOT_USER"])
   .config("spark.hadoop.fs.s3a.secret.key", os.environ["MINIO_ROOT_PASSWORD"])
   .config("spark.hadoop.fs.s3a.path.style.access", "true")
+  .config("spark.databricks.delta.schema.autoMerge.enabled", "true")
   .getOrCreate())
 
 p = argparse.ArgumentParser(); 
@@ -30,6 +31,8 @@ df = (raw.select(
       # IESO hour 1 = 00:00-01:00, so start = date + (hour - 1)
       .withColumn("interval_start",
           F.expr("timestamp(delivery_date) + make_interval(0,0,0,0,delivery_hour-1,0,0)"))
+      .withColumnRenamed("interval_start", "interval_start_est")
+      .withColumn("interval_start_utc", F.to_utc_timestamp("interval_start_est", "Etc/GMT+5"))
       .withColumn("ingest_ts", F.lit(run_ts).cast("timestamp"))
       .withColumn("source_file", F.col("_metadata.file_path")))
 
