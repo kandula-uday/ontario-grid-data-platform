@@ -34,7 +34,9 @@ df = (raw.select(
       .withColumnRenamed("interval_start", "interval_start_est")
       .withColumn("interval_start_utc", F.to_utc_timestamp("interval_start_est", "Etc/GMT+5"))
       .withColumn("ingest_ts", F.lit(run_ts).cast("timestamp"))
-      .withColumn("source_file", F.col("_metadata.file_path")))
+      .withColumn("source_file", F.col("_metadata.file_path"))
+      .withColumn("row_hash", F.sha2(F.concat_ws("|",
+          *[F.col(c).cast("string") for c in ["market_demand_mw", "ontario_demand_mw"]]), 256)))
 
 bad = df.filter("delivery_hour NOT BETWEEN 1 AND 24 OR ontario_demand_mw IS NULL").count()
 if bad:
@@ -43,12 +45,23 @@ if bad:
 if not DeltaTable.isDeltaTable(spark, target):
     df.write.format("delta").save(target)
 else:
-    (DeltaTable.forPath(spark, target).alias("t")
+    tgt = spark.read.format("delta").load(target).select("delivery_date", "delivery_hour", "row_hash")
+    changed = df.join(tgt, ["delivery_date", "delivery_hour", "row_hash"], "left_anti")
+    n = changed.count()
+    print("changed or new rows:", n)
+    if n > 0:
+        (DeltaTable.forPath(spark, target).alias("t")
+           .merge(changed.alias("s"),
+                  "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
+           .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts")
+           .whenNotMatchedInsertAll()
+           .execute())
+        """ (DeltaTable.forPath(spark, target).alias("t")
        .merge(df.alias("s"),
               "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
-       .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts")
+       .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts AND NOT (s.row_hash <=> t.row_hash)")
        .whenNotMatchedInsertAll()
-       .execute())
+       .execute()) """
 
 out = spark.read.format("delta").load(target)
 print("rows:", out.count())

@@ -55,7 +55,9 @@ df = (files.select("*", F.posexplode("hours").alias("i", "hour_str"))
       F.expr("timestamp(delivery_date) + make_interval(0,0,0,0,delivery_hour-1,0,0)"))
   .withColumnRenamed("interval_start", "interval_start_est")
   .withColumn("interval_start_utc", F.to_utc_timestamp("interval_start_est", "Etc/GMT+5"))
-  .withColumn("ingest_ts", F.lit(run_ts).cast("timestamp")))
+  .withColumn("ingest_ts", F.lit(run_ts).cast("timestamp"))
+  .withColumn("row_hash", F.sha2(F.concat_ws("|",
+      *[F.col(c).cast("string") for c in ["zonal_price", "loss_price", "congestion_price"]]), 256)))
 
 if not DeltaTable.isDeltaTable(spark, target):
     df.write.format("delta").save(target)
@@ -63,7 +65,7 @@ else:
     (DeltaTable.forPath(spark, target).alias("t")
        .merge(df.alias("s"),
               "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
-       .whenMatchedUpdateAll(condition="s.source_created_at >= t.source_created_at")
+       .whenMatchedUpdateAll(condition="s.source_created_at >= t.source_created_at AND NOT (s.row_hash <=> t.row_hash)")
        .whenNotMatchedInsertAll()
        .execute())
 

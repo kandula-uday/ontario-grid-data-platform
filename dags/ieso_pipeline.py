@@ -7,6 +7,11 @@ RUN_TS = "{{ logical_date.strftime('%Y-%m-%dT%H:00') }}"   # Airflow's logical t
 def spark(job):
     return f"spark-submit --driver-memory 1g /opt/airflow/jobs/{job} --run-ts {RUN_TS}"
 
+def alert_on_failure(context):
+    ti = context["task_instance"]
+    print(f"🚨 ALERT: {ti.dag_id}.{ti.task_id} FAILED "
+          f"run={context['dag_run'].run_id} try={ti.try_number}")
+
 with DAG(
     dag_id="ieso_lakehouse",
     schedule="0 19 * * *",          # 19:00 UTC = 2 PM EST, after demand (~07:30) and DA prices (~13:30) publish
@@ -14,7 +19,8 @@ with DAG(
     catchup=False,
     max_active_runs=1,               # Delta tables: no two runs writing at once
     default_args={"retries": 2, "retry_delay": timedelta(minutes=5),
-                  "execution_timeout": timedelta(minutes=30)},
+                  "execution_timeout": timedelta(minutes=30),
+                  "on_failure_callback": alert_on_failure},
     tags=["ieso", "lakehouse"],
 ) as dag:
     ingest = BashOperator(task_id="ingest_bronze",
@@ -22,5 +28,8 @@ with DAG(
     silver_demand = BashOperator(task_id="silver_demand", bash_command=spark("silver_demand.py"))
     silver_price  = BashOperator(task_id="silver_price",  bash_command=spark("silver_price.py"))
     gold          = BashOperator(task_id="gold",          bash_command=spark("gold_demand_price.py"))
+    quality = BashOperator(task_id="quality_check",
+                           bash_command=spark("quality_check.py"),
+                           retries=0)  
 
-    ingest >> [silver_demand, silver_price] >> gold
+    ingest >> [silver_demand, silver_price] >> gold >> quality
