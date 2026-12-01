@@ -27,9 +27,13 @@ with DAG(
         bash_command=f"python /opt/airflow/ingest/ieso_ingest.py --run-ts {RUN_TS}")
     silver_demand = BashOperator(task_id="silver_demand", bash_command=spark("silver_demand.py"))
     silver_price  = BashOperator(task_id="silver_price",  bash_command=spark("silver_price.py"))
-    gold          = BashOperator(task_id="gold",          bash_command=spark("gold_demand_price.py"))
+    STAGE = "s3a://gold/_staging/ieso"
+    gold_stage = BashOperator(task_id="gold_stage",
+        bash_command=spark("gold_demand_price.py") + f" --target-root {STAGE}")
+    #gold          = BashOperator(task_id="gold",          bash_command=spark("gold_demand_price.py"))
     quality = BashOperator(task_id="quality_check",
-                           bash_command=spark("quality_check.py"),
-                           retries=0)  
+        bash_command=spark("quality_check.py") + f" --gold-root {STAGE}",
+        retries=1, retry_delay=timedelta(minutes=1))
+    publish = BashOperator(task_id="publish_gold", bash_command=spark("publish_gold.py"))
 
-    ingest >> [silver_demand, silver_price] >> gold >> quality
+    ingest >> [silver_demand, silver_price] >> gold_stage >> quality >> publish

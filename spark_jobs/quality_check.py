@@ -13,14 +13,17 @@ spark = (SparkSession.builder.appName("quality_check")
   .getOrCreate())
 spark.sparkContext.setLogLevel("WARN")
 
-p = argparse.ArgumentParser(); p.add_argument("--run-ts", required=True)
+p = argparse.ArgumentParser(); 
+p.add_argument("--run-ts", required=True)
+p.add_argument("--gold-root", default="s3a://gold/ieso")
+args = p.parse_args()
 run_ts = datetime.fromisoformat(p.parse_args().run_ts)
 run_date = run_ts.date()
 
 demand = spark.read.format("delta").load("s3a://silver/ieso/demand")
 price  = spark.read.format("delta").load("s3a://silver/ieso/da_price")
-hourly = spark.read.format("delta").load("s3a://gold/ieso/hourly_demand_price")
-daily  = spark.read.format("delta").load("s3a://gold/ieso/daily_summary")
+hourly = spark.read.format("delta").load(f"{args.gold_root}/hourly_demand_price")
+daily  = spark.read.format("delta").load(f"{args.gold_root}/daily_summary")
 
 KEY = ["delivery_date", "delivery_hour"]
 results = []
@@ -31,7 +34,7 @@ def check(name, observed, ok):
 MAX_LAG_H = 30
 latest = demand.agg(F.max("interval_start_utc")).first()[0]
 lag_h = (run_ts - latest).total_seconds() / 3600
-check("demand freshness: lag <= 30h", f"{lag_h:.1f}h", lag_h <= 1)
+check("demand freshness: lag <= 30h", f"{lag_h:.1f}h", lag_h <= MAX_LAG_H)
 max_price_date = price.agg(F.max("delivery_date")).first()[0]
 check("price freshness: covers run date", max_price_date, max_price_date >= run_date)
 
