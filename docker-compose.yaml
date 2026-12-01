@@ -38,7 +38,32 @@ services:
     ports: ["4041:4040"]
     volumes: ["./spark_jobs:/opt/jobs"]
     mem_limit: 3g
+  
+  airflow:
+    build: ./airflow
+    container_name: volta-airflow
+    env_file: .env
+    environment:
+      S3_ENDPOINT: http://minio:9000
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"   # local dev only: no login
+    command: standalone
+    ports: ["8088:8080"]
+    hostname: airflow
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./spark_jobs:/opt/airflow/jobs
+      - ./ingest:/opt/airflow/ingest
+      - airflow-logs:/opt/airflow/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 4g
 
 volumes:
   pgdata:
   minio-data:
+  airflow-logs:
+    

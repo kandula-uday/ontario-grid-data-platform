@@ -52,5 +52,5 @@ else:
 
 out = spark.read.format("delta").load(target)
 print("rows:", out.count())
-out.orderBy(F.desc("interval_start")).show(5, truncate=False)
+out.orderBy(F.desc("interval_start_utc")).show(5, truncate=False)
 DeltaTable.forPath(spark, target).history().select("version", "operation").show()
