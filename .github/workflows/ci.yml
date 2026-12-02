@@ -19,7 +19,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.txt
 
-      - uses: actions/setup-java@v4      # Spark needs a JVM
+      - uses: actions/setup-java@v5     # Spark needs a JVM
         with:
           distribution: temurin
           java-version: "17"
