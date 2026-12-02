@@ -18,7 +18,7 @@ p = argparse.ArgumentParser();
 p.add_argument("--run-ts", required=True)
 run_ts = datetime.fromisoformat(p.parse_args().run_ts)
 
-src = f"s3a://bronze/ieso/demand/ingest_date={run_ts:%Y-%m-%d}/hour={run_ts:%H}/"
+src = f"s3a://bronze/ieso/demand/ingest_date={run_ts:%Y-%m-%d}/hour={run_ts:%H}/PUB_Demand_*.csv"
 target = "s3a://silver/ieso/demand"
 
 raw = spark.read.option("header", True).option("comment", "\\").csv(src)

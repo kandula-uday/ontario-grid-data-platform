@@ -16,6 +16,8 @@ s3 = boto3.client(
     aws_secret_access_key=os.environ["MINIO_ROOT_PASSWORD"],
 )
 
+
+
 def fetch(url):
     r = requests.get(url, timeout=30)
     if r.status_code == 404:
@@ -45,7 +47,11 @@ def main():
     run_ts = (datetime.fromisoformat(a.run_ts) if a.run_ts
               else datetime.now(timezone.utc)).replace(minute=0, second=0, microsecond=0)
 
-    land("demand", "PUB_Demand.csv", f"{BASE}/Demand/PUB_Demand.csv", run_ts)
+    #land("demand", "PUB_Demand.csv", f"{BASE}/Demand/PUB_Demand.csv", run_ts)
+        # Demand: fetch every yearly file the run's window touches (Jan 1 also needs Dec 31)
+    for y in sorted({(run_ts - timedelta(days=1)).year, run_ts.year}):
+        f = f"PUB_Demand_{y}.csv"
+        land("demand", f, f"{BASE}/Demand/{f}", run_ts)
 
     for d in (run_ts.date(), run_ts.date() + timedelta(days=1)):
         f = f"PUB_DAHourlyOntarioZonalPrice_{d:%Y%m%d}.xml"
