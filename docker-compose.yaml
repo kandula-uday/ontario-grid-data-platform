@@ -57,6 +57,7 @@ services:
       - ./spark_jobs:/opt/airflow/jobs
       - ./ingest:/opt/airflow/ingest
       - airflow-logs:/opt/airflow/logs
+      - .:/opt/airflow/repo:ro
     depends_on:
       postgres:
         condition: service_healthy
