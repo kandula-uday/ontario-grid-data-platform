@@ -3,6 +3,7 @@ import argparse, os
 from datetime import datetime
 from pyspark.sql import SparkSession, functions as F
 from delta.tables import DeltaTable
+from lib.transforms import transform_demand, count_bad_demand, changed_rows
 
 spark = (SparkSession.builder.appName("silver_demand")
   .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
@@ -23,7 +24,29 @@ target = "s3a://silver/ieso/demand"
 
 raw = spark.read.option("header", True).option("comment", "\\").csv(src)
 
-df = (raw.select(
+raw = raw.withColumn("source_file", F.col("_metadata.file_path"))
+df = (transform_demand(raw, passthrough=["source_file"])
+      .withColumn("ingest_ts", F.lit(run_ts).cast("timestamp")))
+
+bad = count_bad_demand(df)
+if bad:
+    raise ValueError(f"{bad} bad rows in {src}, failing the run")
+
+if not DeltaTable.isDeltaTable(spark, target):
+    df.write.format("delta").save(target)
+else:
+    changed = changed_rows(df, spark.read.format("delta").load(target))
+    n = changed.count()
+    print("changed or new rows:", n)
+    if n > 0:
+        (DeltaTable.forPath(spark, target).alias("t")
+           .merge(changed.alias("s"),
+                  "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
+           .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts")
+           .whenNotMatchedInsertAll()
+           .execute())
+
+""" df = (raw.select(
         F.to_date("Date").alias("delivery_date"),
         F.col("Hour").cast("int").alias("delivery_hour"),
         F.col("Market Demand").cast("int").alias("market_demand_mw"),
@@ -38,8 +61,8 @@ df = (raw.select(
       .withColumn("row_hash", F.sha2(F.concat_ws("|",
           *[F.col(c).cast("string") for c in ["market_demand_mw", "ontario_demand_mw"]]), 256)))
 
-bad = df.filter("delivery_hour NOT BETWEEN 1 AND 24 OR ontario_demand_mw IS NULL").count()
-if bad:
+bad = df.filter("delivery_hour NOT BETWEEN 1 AND 24 OR ontario_demand_mw IS NULL").count() """
+""" if bad:
     raise ValueError(f"{bad} bad rows in {src}, failing the run")
 
 if not DeltaTable.isDeltaTable(spark, target):
@@ -55,8 +78,8 @@ else:
                   "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
            .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts")
            .whenNotMatchedInsertAll()
-           .execute())
-        """ (DeltaTable.forPath(spark, target).alias("t")
+           .execute()) 
+        (DeltaTable.forPath(spark, target).alias("t")
        .merge(df.alias("s"),
               "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
        .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts AND NOT (s.row_hash <=> t.row_hash)")
