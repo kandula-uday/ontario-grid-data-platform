@@ -1,98 +1,64 @@
-"""bronze demand CSV -> silver Delta table via idempotent MERGE."""
-import argparse, os
+"""bronze demand CSV -> silver Delta table via idempotent MERGE (instrumented)."""
+import argparse
 from datetime import datetime
-from pyspark.sql import SparkSession, functions as F
+
 from delta.tables import DeltaTable
+from pyspark.sql import functions as F
+
+from lib.config import spark_session, bronze_path, SILVER_DEMAND, OPS_RUNS
+from lib.obs import get_logger, stage, write_run_record
 from lib.transforms import transform_demand, count_bad_demand, changed_rows
-from lib.config import spark_session, bronze_path, SILVER_DEMAND
 
-"""spark = (SparkSession.builder.appName("silver_demand")
-  .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
-  .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
-  .config("spark.hadoop.fs.s3a.endpoint", os.environ["S3_ENDPOINT"])
-  .config("spark.hadoop.fs.s3a.access.key", os.environ["MINIO_ROOT_USER"])
-  .config("spark.hadoop.fs.s3a.secret.key", os.environ["MINIO_ROOT_PASSWORD"])
-  .config("spark.hadoop.fs.s3a.path.style.access", "true")
-  .config("spark.databricks.delta.schema.autoMerge.enabled", "true")
-  .getOrCreate()) """
-
-spark = spark_session("silver_demand", {"spark.databricks.delta.schema.autoMerge.enabled": "true"})
-
-
-p = argparse.ArgumentParser(); 
+p = argparse.ArgumentParser()
 p.add_argument("--run-ts", required=True)
 run_ts = datetime.fromisoformat(p.parse_args().run_ts)
 
-#src = f"s3a://bronze/ieso/demand/ingest_date={run_ts:%Y-%m-%d}/hour={run_ts:%H}/PUB_Demand_*.csv"
+log = get_logger("silver_demand", run_ts)
+spark = spark_session("silver_demand", {"spark.databricks.delta.schema.autoMerge.enabled": "true"})
+spark.sparkContext.setLogLevel("WARN")
+
 src = f"{bronze_path('demand', run_ts)}/PUB_Demand_*.csv"
 target = SILVER_DEMAND
+summary = {"source": src, "target": target}
+status = "failed"
 
+try:
+    with stage(log, "read_bronze", source=src) as m:
+        raw = (spark.read.option("header", True).option("comment", "\\").csv(src)
+               .withColumn("source_file", F.col("_metadata.file_path")))
+        m["files"] = len(raw.inputFiles())
+        m["rows_in"] = summary["rows_in"] = raw.count()
 
-raw = spark.read.option("header", True).option("comment", "\\").csv(src)
+    df = (transform_demand(raw, passthrough=["source_file"])
+          .withColumn("ingest_ts", F.lit(run_ts).cast("timestamp")))
 
-raw = raw.withColumn("source_file", F.col("_metadata.file_path"))
-df = (transform_demand(raw, passthrough=["source_file"])
-      .withColumn("ingest_ts", F.lit(run_ts).cast("timestamp")))
+    with stage(log, "validate") as m:
+        m["rows_rejected"] = summary["rows_rejected"] = count_bad_demand(df)
+        if m["rows_rejected"]:
+            raise ValueError(f"{m['rows_rejected']} bad rows in {src}")
 
-bad = count_bad_demand(df)
-if bad:
-    raise ValueError(f"{bad} bad rows in {src}, failing the run")
-
-if not DeltaTable.isDeltaTable(spark, target):
-    df.write.format("delta").save(target)
-else:
-    changed = changed_rows(df, spark.read.format("delta").load(target))
-    n = changed.count()
-    print("changed or new rows:", n)
-    if n > 0:
-        (DeltaTable.forPath(spark, target).alias("t")
-           .merge(changed.alias("s"),
-                  "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
-           .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts")
-           .whenNotMatchedInsertAll()
-           .execute())
-
-""" df = (raw.select(
-        F.to_date("Date").alias("delivery_date"),
-        F.col("Hour").cast("int").alias("delivery_hour"),
-        F.col("Market Demand").cast("int").alias("market_demand_mw"),
-        F.col("Ontario Demand").cast("int").alias("ontario_demand_mw"))
-      # IESO hour 1 = 00:00-01:00, so start = date + (hour - 1)
-      .withColumn("interval_start",
-          F.expr("timestamp(delivery_date) + make_interval(0,0,0,0,delivery_hour-1,0,0)"))
-      .withColumnRenamed("interval_start", "interval_start_est")
-      .withColumn("interval_start_utc", F.to_utc_timestamp("interval_start_est", "Etc/GMT+5"))
-      .withColumn("ingest_ts", F.lit(run_ts).cast("timestamp"))
-      .withColumn("source_file", F.col("_metadata.file_path"))
-      .withColumn("row_hash", F.sha2(F.concat_ws("|",
-          *[F.col(c).cast("string") for c in ["market_demand_mw", "ontario_demand_mw"]]), 256)))
-
-bad = df.filter("delivery_hour NOT BETWEEN 1 AND 24 OR ontario_demand_mw IS NULL").count() """
-""" if bad:
-    raise ValueError(f"{bad} bad rows in {src}, failing the run")
-
-if not DeltaTable.isDeltaTable(spark, target):
-    df.write.format("delta").save(target)
-else:
-    tgt = spark.read.format("delta").load(target).select("delivery_date", "delivery_hour", "row_hash")
-    changed = df.join(tgt, ["delivery_date", "delivery_hour", "row_hash"], "left_anti")
-    n = changed.count()
-    print("changed or new rows:", n)
-    if n > 0:
-        (DeltaTable.forPath(spark, target).alias("t")
-           .merge(changed.alias("s"),
-                  "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
-           .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts")
-           .whenNotMatchedInsertAll()
-           .execute()) 
-        (DeltaTable.forPath(spark, target).alias("t")
-       .merge(df.alias("s"),
-              "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
-       .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts AND NOT (s.row_hash <=> t.row_hash)")
-       .whenNotMatchedInsertAll()
-       .execute()) """
-
-out = spark.read.format("delta").load(target)
-print("rows:", out.count())
-out.orderBy(F.desc("interval_start_utc")).show(5, truncate=False)
-DeltaTable.forPath(spark, target).history().select("version", "operation").show()
+    with stage(log, "write_silver", target=target) as m:
+        if not DeltaTable.isDeltaTable(spark, target):
+            df.write.format("delta").save(target)
+            m["mode"] = "create"
+        else:
+            changed = changed_rows(df, spark.read.format("delta").load(target))
+            m["rows_changed"] = changed.count()
+            if m["rows_changed"] == 0:
+                m["mode"] = "noop"
+            else:
+                m["mode"] = "merge"
+                (DeltaTable.forPath(spark, target).alias("t")
+                   .merge(changed.alias("s"),
+                          "t.delivery_date = s.delivery_date AND t.delivery_hour = s.delivery_hour")
+                   .whenMatchedUpdateAll(condition="s.ingest_ts >= t.ingest_ts")
+                   .whenNotMatchedInsertAll()
+                   .execute())
+                om = DeltaTable.forPath(spark, target).history(1).first()["operationMetrics"]
+                m["rows_inserted"] = int(om.get("numTargetRowsInserted", 0))
+                m["rows_updated"] = int(om.get("numTargetRowsUpdated", 0))
+                m["files_added"] = int(om.get("numTargetFilesAdded", 0))
+        summary.update(m)
+    status = "success"
+finally:
+    write_run_record(spark, log, OPS_RUNS, status, summary)

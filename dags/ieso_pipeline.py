@@ -1,4 +1,5 @@
 import os
+import boto3
 from datetime import datetime, timedelta
 from airflow.sdk import DAG
 from airflow.providers.standard.operators.bash import BashOperator
@@ -12,8 +13,19 @@ def spark(job):
 
 def alert_on_failure(context):
     ti = context["task_instance"]
-    print(f"🚨 ALERT: {ti.dag_id}.{ti.task_id} FAILED "
-          f"run={context['dag_run'].run_id} try={ti.try_number}")
+    msg = (f"VOLTA ALERT: {ti.dag_id}.{ti.task_id} FAILED\n"
+           f"run: {context['run_id']}  try: {ti.try_number}\n"
+           f"log: {ti.log_url}")
+    print("🚨 ALERT", msg)                          # still in the task log
+    arn = os.getenv("ALERT_TOPIC_ARN")
+    if arn:
+        try:
+            boto3.client("sns", region_name="ca-central-1",
+                         aws_access_key_id=os.getenv("S3_ACCESS_KEY"),
+                         aws_secret_access_key=os.getenv("S3_SECRET_KEY"),
+                         ).publish(TopicArn=arn, Subject="VOLTA pipeline failure", Message=msg)
+        except Exception as e:                       # an alert failure must never mask the real failure
+            print("alert publish failed:", e)
 
 with DAG(
     dag_id="ieso_lakehouse",

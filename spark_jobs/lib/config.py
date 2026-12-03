@@ -10,6 +10,7 @@ SILVER_DEMAND = f"s3a://{SILVER}/ieso/demand"
 SILVER_PRICE = f"s3a://{SILVER}/ieso/da_price"
 GOLD_ROOT = f"s3a://{GOLD}/ieso"
 GOLD_STAGE = f"s3a://{GOLD}/_staging/ieso"
+OPS_RUNS = f"s3a://{GOLD}/_ops/pipeline_runs"
 
 
 def bronze_path(dataset, run_ts):
