@@ -2,26 +2,20 @@
 import argparse, os
 from datetime import datetime
 from pyspark.sql import SparkSession, functions as F
+from lib.config import spark_session, SILVER_DEMAND, SILVER_PRICE, GOLD_ROOT
 
-spark = (SparkSession.builder.appName("quality_check")
-  .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
-  .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
-  .config("spark.hadoop.fs.s3a.endpoint", os.environ["S3_ENDPOINT"])
-  .config("spark.hadoop.fs.s3a.access.key", os.environ["MINIO_ROOT_USER"])
-  .config("spark.hadoop.fs.s3a.secret.key", os.environ["MINIO_ROOT_PASSWORD"])
-  .config("spark.hadoop.fs.s3a.path.style.access", "true")
-  .getOrCreate())
+spark = spark_session("quality_check")
 spark.sparkContext.setLogLevel("WARN")
 
 p = argparse.ArgumentParser(); 
 p.add_argument("--run-ts", required=True)
-p.add_argument("--gold-root", default="s3a://gold/ieso")
+p.add_argument("--gold-root", default=GOLD_ROOT)
 args = p.parse_args()
 run_ts = datetime.fromisoformat(p.parse_args().run_ts)
 run_date = run_ts.date()
 
-demand = spark.read.format("delta").load("s3a://silver/ieso/demand")
-price  = spark.read.format("delta").load("s3a://silver/ieso/da_price")
+demand =  spark.read.format("delta").load(SILVER_DEMAND) #spark.read.format("delta").load("s3a://silver/ieso/demand")
+price  =  spark.read.format("delta").load(SILVER_PRICE) #spark.read.format("delta").load("s3a://silver/ieso/da_price")
 hourly = spark.read.format("delta").load(f"{args.gold_root}/hourly_demand_price")
 daily  = spark.read.format("delta").load(f"{args.gold_root}/daily_summary")
 

@@ -3,8 +3,9 @@ import argparse, os
 from datetime import datetime
 from pyspark.sql import SparkSession, functions as F
 from delta.tables import DeltaTable
+from lib.config import spark_session, bronze_path, SILVER_PRICE
 
-spark = (SparkSession.builder.appName("silver_price")
+"""spark = (SparkSession.builder.appName("silver_price")
   .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
   .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
   .config("spark.hadoop.fs.s3a.endpoint", os.environ["S3_ENDPOINT"])
@@ -12,12 +13,16 @@ spark = (SparkSession.builder.appName("silver_price")
   .config("spark.hadoop.fs.s3a.secret.key", os.environ["MINIO_ROOT_PASSWORD"])
   .config("spark.hadoop.fs.s3a.path.style.access", "true")
   .config("spark.databricks.delta.schema.autoMerge.enabled", "true")
-  .getOrCreate())
-
+  .getOrCreate()) """
+  
+  
+spark = spark_session("silver_price")
 p = argparse.ArgumentParser(); p.add_argument("--run-ts", required=True)
 run_ts = datetime.fromisoformat(p.parse_args().run_ts)
-src = f"s3a://bronze/ieso/da_price/ingest_date={run_ts:%Y-%m-%d}/hour={run_ts:%H}/"
-target = "s3a://silver/ieso/da_price"
+src = f"{bronze_path('da_price', run_ts)}/"
+target = SILVER_PRICE
+#src = f"s3a://bronze/ieso/da_price/ingest_date={run_ts:%Y-%m-%d}/hour={run_ts:%H}/"
+
 
 def path(tag):   # namespace-safe XPath
     return F.lit(f"//*[local-name()='{tag}']/text()")

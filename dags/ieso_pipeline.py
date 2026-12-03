@@ -1,6 +1,9 @@
+import os
 from datetime import datetime, timedelta
 from airflow.sdk import DAG
 from airflow.providers.standard.operators.bash import BashOperator
+
+
 
 RUN_TS = "{{ logical_date.strftime('%Y-%m-%dT%H:00') }}"   # Airflow's logical time -> our --run-ts
 
@@ -27,7 +30,7 @@ with DAG(
         bash_command=f"python /opt/airflow/ingest/ieso_ingest.py --run-ts {RUN_TS}")
     silver_demand = BashOperator(task_id="silver_demand", bash_command=spark("silver_demand.py"))
     silver_price  = BashOperator(task_id="silver_price",  bash_command=spark("silver_price.py"))
-    STAGE = "s3a://gold/_staging/ieso"
+    STAGE = f"s3a://{os.getenv('GOLD_BUCKET', 'gold')}/_staging/ieso"
     gold_stage = BashOperator(task_id="gold_stage",
         bash_command=spark("gold_demand_price.py") + f" --target-root {STAGE}")
     #gold          = BashOperator(task_id="gold",          bash_command=spark("gold_demand_price.py"))

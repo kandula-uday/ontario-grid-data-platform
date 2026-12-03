@@ -4,8 +4,9 @@ from datetime import datetime
 from pyspark.sql import SparkSession, functions as F
 from delta.tables import DeltaTable
 from lib.transforms import transform_demand, count_bad_demand, changed_rows
+from lib.config import spark_session, bronze_path, SILVER_DEMAND
 
-spark = (SparkSession.builder.appName("silver_demand")
+"""spark = (SparkSession.builder.appName("silver_demand")
   .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
   .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
   .config("spark.hadoop.fs.s3a.endpoint", os.environ["S3_ENDPOINT"])
@@ -13,14 +14,19 @@ spark = (SparkSession.builder.appName("silver_demand")
   .config("spark.hadoop.fs.s3a.secret.key", os.environ["MINIO_ROOT_PASSWORD"])
   .config("spark.hadoop.fs.s3a.path.style.access", "true")
   .config("spark.databricks.delta.schema.autoMerge.enabled", "true")
-  .getOrCreate())
+  .getOrCreate()) """
+
+spark = spark_session("silver_demand", {"spark.databricks.delta.schema.autoMerge.enabled": "true"})
+
 
 p = argparse.ArgumentParser(); 
 p.add_argument("--run-ts", required=True)
 run_ts = datetime.fromisoformat(p.parse_args().run_ts)
 
-src = f"s3a://bronze/ieso/demand/ingest_date={run_ts:%Y-%m-%d}/hour={run_ts:%H}/PUB_Demand_*.csv"
-target = "s3a://silver/ieso/demand"
+#src = f"s3a://bronze/ieso/demand/ingest_date={run_ts:%Y-%m-%d}/hour={run_ts:%H}/PUB_Demand_*.csv"
+src = f"{bronze_path('demand', run_ts)}/PUB_Demand_*.csv"
+target = SILVER_DEMAND
+
 
 raw = spark.read.option("header", True).option("comment", "\\").csv(src)
 

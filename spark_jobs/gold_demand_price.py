@@ -3,19 +3,14 @@ import argparse, os
 from datetime import datetime, timedelta
 from pyspark.sql import SparkSession, functions as F
 from delta.tables import DeltaTable
+from lib.config import spark_session, SILVER_DEMAND, SILVER_PRICE, GOLD_ROOT
 
-spark = (SparkSession.builder.appName("gold_demand_price")
-  .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
-  .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
-  .config("spark.hadoop.fs.s3a.endpoint", os.environ["S3_ENDPOINT"])
-  .config("spark.hadoop.fs.s3a.access.key", os.environ["MINIO_ROOT_USER"])
-  .config("spark.hadoop.fs.s3a.secret.key", os.environ["MINIO_ROOT_PASSWORD"])
-  .config("spark.hadoop.fs.s3a.path.style.access", "true")
-  .getOrCreate())
+spark = spark_session("gold_demand_price")
 
 p = argparse.ArgumentParser();
 p.add_argument("--run-ts", required=True)
-p.add_argument("--target-root", default="s3a://gold/ieso")
+#p.add_argument("--target-root", default="s3a://gold/ieso")
+p.add_argument("--target-root", default=GOLD_ROOT)
 args = p.parse_args()
 run_ts = datetime.fromisoformat(args.run_ts)
 root = args.target_root
@@ -25,8 +20,8 @@ root = args.target_root
 start, end = run_ts.date() - timedelta(days=1), run_ts.date() + timedelta(days=1)
 window = f"delivery_date BETWEEN '{start}' AND '{end}'"
 
-d = spark.read.format("delta").load("s3a://silver/ieso/demand").filter(window)
-pr = spark.read.format("delta").load("s3a://silver/ieso/da_price").filter(window)
+d = spark.read.format("delta").load(SILVER_DEMAND).filter(window)
+pr = spark.read.format("delta").load(SILVER_PRICE).filter(window)
 
 hourly = (d.join(pr, ["delivery_date", "delivery_hour"], "inner")
   .select("delivery_date", "delivery_hour", d["interval_start_est"], d["interval_start_utc"],

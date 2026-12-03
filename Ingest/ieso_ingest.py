@@ -7,14 +7,16 @@ from dotenv import load_dotenv
 
 load_dotenv()
 BASE = "https://reports-public.ieso.ca/public"
-BUCKET = "bronze"
+BUCKET = os.getenv("BRONZE_BUCKET", "bronze")
 
 s3 = boto3.client(
     "s3",
-    endpoint_url=os.getenv("S3_ENDPOINT", "http://localhost:9000"),
-    aws_access_key_id=os.environ["MINIO_ROOT_USER"],
-    aws_secret_access_key=os.environ["MINIO_ROOT_PASSWORD"],
+    endpoint_url=os.getenv("S3_ENDPOINT") or None,
+    aws_access_key_id=os.getenv("S3_ACCESS_KEY") or os.getenv("MINIO_ROOT_USER"),
+    aws_secret_access_key=os.getenv("S3_SECRET_KEY") or os.getenv("MINIO_ROOT_PASSWORD"),
+    region_name=os.getenv("AWS_REGION", "ca-central-1"),
 )
+
 
 
 
